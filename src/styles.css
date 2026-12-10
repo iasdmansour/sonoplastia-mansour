@@ -47,14 +47,34 @@
 /* ===== Base ===== */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body, #root { height: 100%; }
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y; /* sem zoom por pinça; rolagem continua normal */
+}
 body {
   margin: 0;
   background: var(--bg);
   color: var(--txt);
   font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  /* Parece app: não seleciona texto nem abre o menu de "segurar" do iPhone */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
+/* Onde seleção é necessária: campos, editor de texto e códigos */
+input, textarea, select, [contenteditable='true'], .ProseMirror, code, .selecionavel {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+/* 16px nos campos: abaixo disso o iPhone dá zoom sozinho ao tocar */
+input, textarea, select { font-size: 16px; }
+img, a { -webkit-user-drag: none; user-drag: none; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.25; letter-spacing: -0.01em; }
 h1 { font-size: 1.55rem; }
 h2 { font-size: 1.2rem; }
