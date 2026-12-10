@@ -1,0 +1,10 @@
+{
+  "name": "sonoplastia-worker",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Agendador gratuito (GitHub Actions) que envia notificações push e lembretes",
+  "scripts": { "start": "node notificar.mjs" },
+  "dependencies": { "firebase-admin": "12.7.0" },
+  "engines": { "node": ">=20" }
+}

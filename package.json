@@ -1,0 +1,47 @@
+{
+  "name": "sonoplastia-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tiptap/extension-image": "2.10.3",
+    "@tiptap/extension-link": "2.10.3",
+    "@tiptap/extension-table": "2.10.3",
+    "@tiptap/extension-table-cell": "2.10.3",
+    "@tiptap/extension-table-header": "2.10.3",
+    "@tiptap/extension-table-row": "2.10.3",
+    "@tiptap/extension-underline": "2.10.3",
+    "@tiptap/pm": "2.10.3",
+    "@tiptap/react": "2.10.3",
+    "@tiptap/starter-kit": "2.10.3",
+    "dompurify": "3.2.3",
+    "fflate": "0.8.2",
+    "firebase": "10.14.1",
+    "jspdf": "2.5.2",
+    "lucide-react": "0.462.0",
+    "qrcode": "1.5.4",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.28.0",
+    "workbox-core": "7.3.0",
+    "workbox-precaching": "7.3.0",
+    "workbox-routing": "7.3.0"
+  },
+  "devDependencies": {
+    "@types/qrcode": "1.5.5",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "typescript": "5.6.3",
+    "vite": "5.4.11",
+    "vite-plugin-pwa": "0.21.1",
+    "vitest": "2.1.8"
+  }
+}

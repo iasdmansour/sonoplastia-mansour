@@ -1,0 +1,294 @@
+rules_version = '2';
+
+// Regras de segurança do app de Sonoplastia (plano Spark, sem Cloud Functions).
+// Papéis ficam no documento membros/{email}: perfil "membro" ou "diretor".
+// O e-mail da conta Google (minúsculo) é o ID do documento do membro.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ------------------------------ funções auxiliares ------------------------------ */
+
+    function logado() {
+      return request.auth != null && request.auth.token.email != null && request.auth.token.email_verified == true;
+    }
+    function eu() {
+      return request.auth.token.email.lower();
+    }
+    function docMembro() {
+      return get(/databases/$(database)/documents/membros/$(request.auth.token.email.lower())).data;
+    }
+    // membro cadastrado e não desativado
+    function ehMembro() {
+      return logado() && exists(/databases/$(database)/documents/membros/$(request.auth.token.email.lower()))
+        && docMembro().situacao != 'desativado';
+    }
+    function ehDiretor() {
+      return ehMembro() && docMembro().perfil == 'diretor';
+    }
+    function temMatricula(cursoId) {
+      return exists(/databases/$(database)/documents/matriculas/$(cursoId + '__' + request.auth.token.email.lower()));
+    }
+    function mudouSo(chaves) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(chaves);
+    }
+
+    /* ------------------------------ configurações ------------------------------ */
+
+    // Nome da igreja, cor, logo e exigências: precisa ser público (tela de entrada)
+    match /config/publico {
+      allow get: if true;
+      allow write: if ehDiretor();
+    }
+    // config/worker é escrito pelo agendador (conta de serviço) e lido só pelo diretor
+    match /config/worker {
+      allow get: if ehDiretor();
+    }
+    match /config/{doc} {
+      allow get: if ehMembro() && doc != 'worker';
+      allow write: if ehDiretor() && doc != 'worker';
+    }
+
+    /* ------------------------------ membros ------------------------------ */
+
+    match /membros/{email} {
+      // cada pessoa sempre consegue ler o próprio cadastro (para saber se foi bloqueada)
+      allow get: if logado() && (eu() == email || ehMembro());
+      allow list: if ehMembro();
+      allow create, delete: if ehDiretor();
+      allow update: if ehDiretor() || (ehMembro() && eu() == email && autoEdicaoOk());
+    }
+    function autoEdicaoOk() {
+      let mudou = request.resource.data.diff(resource.data).affectedKeys();
+      return mudou.hasOnly(['telefone', 'prefs', 'notifLidoAte', 'uid', 'ultimoAcesso', 'fotoPendente'])
+        && (!mudou.hasAny(['uid']) || request.resource.data.uid == request.auth.uid)
+        && (!mudou.hasAny(['telefone']) || (request.resource.data.telefone is string && request.resource.data.telefone.size() <= 30));
+    }
+
+    match /fotos/{email} {
+      allow get: if ehMembro();
+      allow create: if ehDiretor() || (ehMembro() && eu() == email
+        && request.resource.data.keys().hasOnly(['pendente', 'pendenteEm'])
+        && request.resource.data.pendente is string && request.resource.data.pendente.size() < 45000);
+      allow update: if ehDiretor() || (ehMembro() && eu() == email
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendente', 'pendenteEm'])
+        && request.resource.data.pendente is string && request.resource.data.pendente.size() < 45000);
+      allow delete: if ehDiretor();
+    }
+
+    match /disponibilidade/{email} {
+      allow get: if ehDiretor() || (ehMembro() && eu() == email);
+      allow list: if ehDiretor();
+      allow write: if ehDiretor() || (ehMembro() && eu() == email);
+    }
+
+    match /dispositivos/{email} {
+      allow read, write: if ehMembro() && eu() == email;
+    }
+
+    match /anotacoes/{email} {
+      allow read, write: if ehDiretor();
+    }
+    match /turmas/{id} {
+      allow read, write: if ehDiretor();
+    }
+    match /auditoria/{id} {
+      allow read, create: if ehDiretor();
+    }
+
+    /* ------------------------------ escala ------------------------------ */
+
+    match /modelosCulto/{id} {
+      allow read: if ehMembro();
+      allow write: if ehDiretor();
+    }
+
+    match /escalas/{mes} {
+      // rascunhos só o diretor enxerga; membros leem a escala publicada
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || resource.data.status == 'publicada'));
+      allow create, delete: if ehDiretor();
+      allow update: if ehDiretor() || (ehMembro() && trocaAplicada(mes));
+    }
+
+    // Um membro só altera a escala quando aplica uma troca legítima: o pedido de troca
+    // (em que ele é parte) é gravado como "aplicada" no mesmo instante e as vagas mudam
+    // exatamente entre as pessoas envolvidas.
+    function trocaAplicada(mes) {
+      let nova = request.resource.data;
+      let velha = resource.data;
+      let t = getAfter(/databases/$(database)/documents/trocas/$(nova.ultimaTroca)).data;
+      let mudados = nova.slots.diff(velha.slots).affectedKeys();
+      return velha.status == 'publicada' && nova.status == 'publicada'
+        && nova.diff(velha).affectedKeys().hasOnly(['slots', 'atualizadoEm', 'ultimaTroca', 'versao'])
+        && nova.versao == velha.versao + 1
+        && t.mes == mes && t.status == 'aplicada' && t.atualizadoEm == request.time
+        && (eu() == t.de || eu() == t.para)
+        && mudados.hasOnly([t.slotDe, t.slotPara])
+        && vagaTrocaOk(t.slotDe, nova.slots, velha.slots, t)
+        && vagaTrocaOk(t.slotPara, nova.slots, velha.slots, t);
+    }
+    function vagaTrocaOk(k, novas, velhas, t) {
+      return !novas.diff(velhas).affectedKeys().hasAny([k])
+        || (velhas[k] in [t.de, t.para] && novas[k] in [t.de, t.para]);
+    }
+
+    match /trocas/{id} {
+      allow get, list: if ehDiretor() || (ehMembro()
+        && (resource.data.de == eu() || resource.data.para == eu() || resource.data.status == 'aberta'));
+      allow create: if ehMembro() && request.resource.data.de == eu()
+        && request.resource.data.tipo in ['troca', 'assumir', 'aberta']
+        && request.resource.data.status == (request.resource.data.tipo == 'aberta' ? 'aberta' : 'aguardando_colega')
+        && (request.resource.data.tipo == 'aberta' || request.resource.data.para != '')
+        && request.resource.data.keys().hasOnly(['tipo', 'mes', 'slotDe', 'slotPara', 'de', 'para', 'motivo', 'status', 'criadoEm', 'atualizadoEm'])
+        && request.resource.data.get('motivo', '').size() <= 300;
+      allow update: if ehDiretor() || (ehMembro() && (
+        // quem pediu pode cancelar
+        (resource.data.de == eu() && resource.data.status in ['aguardando_colega', 'aberta']
+          && request.resource.data.status == 'cancelada' && mudouSo(['status', 'atualizadoEm']))
+        // o colega aceita ou recusa
+        || (resource.data.para == eu() && resource.data.status == 'aguardando_colega'
+          && request.resource.data.status in ['recusada', 'aplicada', 'aguardando_diretor']
+          && mudouSo(['status', 'atualizadoEm']))
+        // alguém assume um pedido aberto
+        || (resource.data.status == 'aberta' && resource.data.de != eu()
+          && request.resource.data.status in ['aplicada', 'aguardando_diretor']
+          && request.resource.data.para == eu()
+          && mudouSo(['status', 'para', 'atualizadoEm']))
+      ));
+      allow delete: if ehDiretor();
+    }
+
+    match /ciencias/{id} {
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || resource.data.email == eu()));
+      allow list: if ehDiretor();
+      allow create: if ehMembro() && request.resource.data.email == eu()
+        && id == request.resource.data.mes + '_' + eu();
+      allow update: if ehMembro() && resource.data.email == eu() && request.resource.data.email == eu()
+        && id == request.resource.data.mes + '_' + eu();
+      allow delete: if ehDiretor();
+    }
+
+    /* ------------------------------ pedidos, problemas, avisos ------------------------------ */
+
+    match /pedidos/{id} {
+      allow get, list: if ehDiretor() || (ehMembro() && resource.data.email == eu());
+      allow create: if ehMembro() && request.resource.data.email == eu() && request.resource.data.status == 'aberto'
+        && request.resource.data.keys().hasOnly(['email', 'nome', 'tipo', 'texto', 'dados', 'status', 'criadoEm'])
+        && request.resource.data.texto.size() <= 1500;
+      allow update, delete: if ehDiretor();
+    }
+
+    match /problemas/{id} {
+      allow get, list: if ehDiretor() || (ehMembro() && resource.data.email == eu());
+      allow create: if ehMembro() && request.resource.data.email == eu() && request.resource.data.status == 'aberto'
+        && request.resource.data.keys().hasOnly(['email', 'nome', 'titulo', 'descricao', 'status', 'criadoEm'])
+        && request.resource.data.titulo.size() <= 160 && request.resource.data.descricao.size() <= 1500;
+      allow update, delete: if ehDiretor();
+    }
+
+    match /avisos/{id} {
+      allow get, list: if ehDiretor() || (ehMembro() && eu() in resource.data.destinatarios);
+      allow write: if ehDiretor();
+      match /leituras/{email} {
+        allow get: if ehDiretor() || (ehMembro() && eu() == email);
+        allow list: if ehDiretor();
+        allow create: if ehMembro() && eu() == email && request.resource.data.email == email
+          && eu() in get(/databases/$(database)/documents/avisos/$(id)).data.destinatarios;
+        allow update, delete: if ehDiretor();
+      }
+    }
+
+    // Fila de notificações push. O agendador (GitHub Actions) lê e envia.
+    // Membros só enfileiram tipos de aviso "entre pessoas" (trocas, pedidos, alertas ao diretor).
+    match /notificacoes/{id} {
+      allow get, list: if ehDiretor() || (ehMembro() && eu() in resource.data.para);
+      allow create: if ehMembro()
+        && request.resource.data.keys().hasOnly(['para', 'tipo', 'titulo', 'corpo', 'url', 'prioridade', 'enviada', 'de', 'criadoEm', 'enviarApos'])
+        && request.resource.data.enviada == false
+        && request.resource.data.para is list && request.resource.data.para.size() <= 80
+        && request.resource.data.titulo.size() <= 160 && request.resource.data.corpo.size() <= 400
+        && request.resource.data.criadoEm == request.time
+        && (ehDiretor() || request.resource.data.tipo in ['troca', 'admin', 'escala_editada', 'pedido', 'certificado']);
+      allow update, delete: if ehDiretor();
+    }
+
+    /* ------------------------------ cursos ------------------------------ */
+
+    match /cursos/{cursoId} {
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || (resource.data.status == 'publicado' && temMatricula(cursoId))));
+      allow list: if ehDiretor();
+      allow write: if ehDiretor();
+      match /aulas/{aulaId} {
+        allow get: if ehDiretor() || (ehMembro() && temMatricula(cursoId)
+          && get(/databases/$(database)/documents/cursos/$(cursoId)).data.status == 'publicado');
+        allow list: if ehDiretor();
+        allow write: if ehDiretor();
+      }
+    }
+
+    match /matriculas/{id} {
+      allow get, list: if ehDiretor() || (ehMembro() && resource.data.email == eu());
+      allow write: if ehDiretor();
+    }
+
+    match /progresso/{pid} {
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || resource.data.email == eu()));
+      allow list: if ehDiretor() || (ehMembro() && resource.data.email == eu());
+      allow create: if ehDiretor() || (ehMembro() && progEscritaOk(pid) && !request.resource.data.keys().hasAny(['certificadoCodigo']));
+      allow update: if ehDiretor() || (ehMembro() && resource.data.email == eu() && progEscritaOk(pid) && certCodigoOk());
+      allow delete: if ehDiretor();
+    }
+    function progEscritaOk(pid) {
+      let d = request.resource.data;
+      return d.email == eu() && pid == d.cursoId + '__' + eu() && temMatricula(d.cursoId)
+        && d.keys().hasOnly(['email', 'cursoId', 'aulas', 'notas', 'status', 'versao', 'notaFinal', 'concluidoEm', 'atualizadoEm', 'certificadoCodigo', 'certificadoPendente']);
+    }
+    // o aluno só grava o código do certificado quando o certificado foi emitido no mesmo lote
+    function certCodigoOk() {
+      let d = request.resource.data;
+      return d.get('certificadoCodigo', '') == resource.data.get('certificadoCodigo', '')
+        || (existsAfter(/databases/$(database)/documents/certificados/$(d.certificadoCodigo))
+          && getAfter(/databases/$(database)/documents/certificados/$(d.certificadoCodigo)).data.email == eu());
+    }
+
+    // Uma tentativa de prova por aluno/aula (sobrescrita), para o diretor corrigir dissertativas
+    match /tentativas/{tid} {
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || resource.data.email == eu()));
+      allow list: if ehDiretor();
+      allow create, update: if ehDiretor() || (ehMembro() && request.resource.data.email == eu()
+        && tid == request.resource.data.cursoId + '__' + eu() + '__' + request.resource.data.aulaId
+        && temMatricula(request.resource.data.cursoId)
+        && request.resource.data.status in ['pendente', 'corrigida']);
+      allow delete: if ehDiretor();
+    }
+
+    /* ------------------------------ certificados e validação pública ------------------------------ */
+
+    match /certificados/{codigo} {
+      allow get: if ehDiretor() || (ehMembro() && (resource == null || resource.data.email == eu()));
+      allow list: if ehDiretor();
+      allow create: if ehDiretor() || certificadoAutomatico(codigo);
+      allow update, delete: if ehDiretor();
+    }
+    // Emissão automática: o aluno concluiu um curso configurado como "automático"
+    function certificadoAutomatico(codigo) {
+      let c = request.resource.data;
+      return ehMembro() && c.codigo == codigo && c.email == eu() && c.nome == docMembro().nome
+        && c.status == 'valido' && c.emitidoPor == eu()
+        && get(/databases/$(database)/documents/cursos/$(c.cursoId)).data.certificado == 'automatico'
+        && c.cursoTitulo == get(/databases/$(database)/documents/cursos/$(c.cursoId)).data.titulo
+        && getAfter(/databases/$(database)/documents/progresso/$(c.cursoId + '__' + eu())).data.status in ['aprovado', 'concluido']
+        && !('certificadoCodigo' in get(/databases/$(database)/documents/progresso/$(c.cursoId + '__' + eu())).data);
+    }
+
+    // Espelho público (somente leitura por código; não dá para listar nem pesquisar por nome)
+    match /validacao/{codigo} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if ehDiretor();
+      allow create: if ehMembro() && request.resource.data.tipo == 'certificado' && request.resource.data.status == 'valido'
+        && request.resource.data.nome == docMembro().nome
+        && getAfter(/databases/$(database)/documents/certificados/$(codigo)).data.email == eu();
+    }
+  }
+}

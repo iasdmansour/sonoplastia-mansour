@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log
+.DS_Store
+.env
+.env.*
+
+# NUNCA suba a chave da conta de serviço do Firebase para o GitHub.
+# Ela vai só no "Secret" do repositório (veja o LEIAME.md).
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccount*.json
