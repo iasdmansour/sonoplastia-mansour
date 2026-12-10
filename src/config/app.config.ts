@@ -13,14 +13,14 @@ export const appConfig = {
    * Exemplo: 'https://seuusuario.github.io/sonoplastia-validacao/'
    * (com a barra no final).
    */
-  urlValidacao: 'https://iasdmansour.github.io/sonoplastia-validacao/',
+  urlValidacao: 'https://iasdmansour.github.io/sonoplastia-mansour-validar/',
 
   /**
    * Repositório do GitHub onde este app está publicado, no formato
    * 'usuario/repositorio'. Só é usado no "disparo imediato" opcional das
    * notificações (Configurações > Notificações). Pode deixar assim.
    */
-  repositorioGithub: 'iasdmansour/sonoplastia-app',
+  repositorioGithub: 'iasdmansour/sonoplastia-mansour',
   /** Branch principal do repositório */
   branchGithub: 'main',
   /** Nome do arquivo do workflow que envia as notificações */
