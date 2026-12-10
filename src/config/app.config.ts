@@ -13,7 +13,7 @@ export const appConfig = {
    * Exemplo: 'https://seuusuario.github.io/sonoplastia-validacao/'
    * (com a barra no final).
    */
-  urlValidacao: 'https://iasdmansour.github.io/sonoplastia-mansour-validar/',
+  urlValidacao: 'https://iasdmansour.github.io/sonoplastia-mansour-validar',
 
   /**
    * Repositório do GitHub onde este app está publicado, no formato
